@@ -6,7 +6,7 @@ function normalizeCourseCode(value) {
     .toUpperCase()
 }
 
-function getOfferingParts(course) {
+export function getOfferingParts(course) {
   const rawTerm = String(course?.term || course?.semester || '').trim()
   const rawSession = String(
     course?.sessionDescription || course?.session_description || course?.session || rawTerm,

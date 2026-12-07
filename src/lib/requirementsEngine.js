@@ -125,6 +125,26 @@ function isBetterAllocation(candidate, current) {
   return false
 }
 
+// A course that exceeds the remaining distribution or PAC requirement can
+// contribute its unused credits to the two-year MPA's general electives.
+function remainingElectiveCourses(electivePool, state) {
+  const applied = new Map()
+  state.selected.forEach((courses, index) => {
+    let remaining = state.credits[index]
+    for (const course of courses) {
+      const credits = Math.min(remaining, course._credits)
+      applied.set(course._index, credits)
+      remaining -= credits
+    }
+  })
+  return electivePool.flatMap((course) => {
+    const used = applied.get(course._index) || 0
+    if (!used) return [course]
+    if (used === course._credits) return []
+    return [{ ...course, _credits: course._credits - used }]
+  })
+}
+
 function computeOptimalCategoryAllocation(courses, categories, options) {
   const exclusiveCategories = categories.filter((category) => !category.nonExclusive)
   const electiveCategory = exclusiveCategories.find((category) => category.id === 'electives')
@@ -149,6 +169,20 @@ function computeOptimalCategoryAllocation(courses, categories, options) {
     : [null]
   if (pacChoices.length === 0) pacChoices.push(null)
 
+  const electiveExcluded = new Set(options.categoryExclusions?.[electiveCategory?.id] || [])
+  const electivePool = electiveCategory
+    ? courses.filter(
+        (course) =>
+          course._credits > 0 &&
+          (electiveCategory.remainingAfterRestricted || !course.enrichment?.is_core) &&
+          !coreCategories.some((category) => courseMatchesCategory(course, category)) &&
+          !electiveExcluded.has(course._requirementKey) &&
+          courseMatchesCategory(course, electiveCategory),
+      )
+    : []
+  const residualElectivePool = new Set(
+    electiveCategory?.remainingAfterRestricted ? electivePool : [],
+  )
   let bestAllocation = null
 
   for (const pacChoice of pacChoices) {
@@ -177,6 +211,7 @@ function computeOptimalCategoryAllocation(courses, categories, options) {
           credits: initialCredits,
           selected: restrictedCategories.map(() => []),
           usedCredits: 0,
+          electiveCreditsUsed: 0,
         },
       ],
     ])
@@ -201,29 +236,31 @@ function computeOptimalCategoryAllocation(courses, categories, options) {
           )
           const key = credits.join('|')
           const usedCredits = state.usedCredits + course._credits
+          const applied = credits[categoryIndex] - state.credits[categoryIndex]
+          const electiveCreditsUsed =
+            state.electiveCreditsUsed + (residualElectivePool.has(course) ? applied : 0)
           const existing = nextStates.get(key)
-          if (existing && existing.usedCredits <= usedCredits) return
+          if (
+            existing &&
+            (existing.electiveCreditsUsed < electiveCreditsUsed ||
+              (existing.electiveCreditsUsed === electiveCreditsUsed &&
+                existing.usedCredits <= usedCredits))
+          )
+            return
 
           const selected = state.selected.map((items, index) =>
             index === categoryIndex ? [...items, course] : items,
           )
-          nextStates.set(key, { credits, selected, usedCredits })
+          nextStates.set(key, { credits, selected, usedCredits, electiveCreditsUsed })
         })
       }
       states = nextStates
     }
 
     for (const state of states.values()) {
-      const electiveExcluded = new Set(options.categoryExclusions?.[electiveCategory?.id] || [])
-      const electiveMatches = electiveCategory
-        ? courses.filter(
-            (course) =>
-              !course.enrichment?.is_core &&
-              !coreCategories.some((category) => courseMatchesCategory(course, category)) &&
-              !electiveExcluded.has(course._requirementKey) &&
-              courseMatchesCategory(course, electiveCategory),
-          )
-        : []
+      const electiveMatches = electiveCategory?.remainingAfterRestricted
+        ? remainingElectiveCourses(electivePool, state)
+        : electivePool
       const electiveSelection = takeCreditsUntilRequired(
         electiveMatches,
         Number(electiveCategory?.requiredCredits || 0),

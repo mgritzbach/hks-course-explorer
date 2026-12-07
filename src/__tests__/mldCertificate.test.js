@@ -23,6 +23,48 @@ describe('MLD Certificate progress', () => {
     })
   })
 
+  it('projects missing grades from a summer plan and keeps failed courses out of both totals', () => {
+    const progress = computeMldCertificateProgress(
+      [
+        { courseCode: 'MLD-201-B', credits: 4 },
+        { courseCode: 'API-222', grade: 'B', credits: 4 },
+      ],
+      [
+        { courseCode: 'MLD-381', credits: 4, grade: 'A-' },
+        { courseCode: 'MLD-215', credits: 4, grade: '' },
+        { courseCode: 'DPI-202', credits: 4 },
+        { courseCode: 'MLD-201', credits: 4, grade: ' ' },
+      ],
+      'MPA_2YR',
+    )
+    expect(progress).toMatchObject({
+      completedCredits: 4,
+      awaitingGradeCredits: 12,
+      plannedCredits: 0,
+      totalCredits: 16,
+    })
+    expect(progress.ineligible.map((item) => item.code)).toEqual(['API-222'])
+  })
+
+  it.each([
+    ['Fall 2026', 'Pass', 4],
+    ['2027 Spring', 'P', 4],
+    ['Fall 2026', 'Low Pass', 0],
+    ['Spring 2026', 'Pass', 0],
+    ['', 'Pass', 0],
+  ])('checks Exercising Leadership pilot grade %s / %s', (term, grade, credits) => {
+    const progress = computeMldCertificateProgress(
+      [],
+      [
+        { courseCode: 'MLD-201', credits: 4 },
+        { courseCode: 'MLD-201B', credits: 4, grade, term },
+        { courseCode: 'DPI-202', credits: 4, grade: 'Pass', term },
+      ],
+    )
+    expect(progress.completedCredits).toBe(credits)
+    expect(progress.totalCredits).toBe(credits)
+  })
+
   it('excludes required courses and applies the MPA/ID exception for MLD-102', () => {
     expect(
       getMldCertificateEligibility({ courseCode: 'MLD-220-M', credits: 2 }, 'MPP_Y1'),
@@ -62,7 +104,7 @@ describe('MLD Certificate progress', () => {
     expect(progress.completedCredits).toBe(20)
     expect(progress.totalCredits).toBe(20)
     expect(progress.remainingCredits).toBe(0)
-    expect(progress.ineligibleCompleted).toHaveLength(1)
-    expect(progress.ineligibleCompleted[0]).toMatchObject({ displayCode: 'API-222', grade: 'B' })
+    expect(progress.ineligible).toHaveLength(1)
+    expect(progress.ineligible[0]).toMatchObject({ displayCode: 'API-222', grade: 'B' })
   })
 })

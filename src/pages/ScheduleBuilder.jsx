@@ -20,7 +20,6 @@ import {
   getCourseMeetings,
   minutesFromValue,
   normalizeCourse,
-  parseTimeParts,
 } from '../lib/scheduleCourseNormalization'
 import {
   addCompletedCourse,
@@ -42,12 +41,14 @@ import { usePlanCsvTransfer } from '../hooks/usePlanCsvTransfer.js'
 import { usePlanClipboard } from '../hooks/usePlanClipboard.js'
 import { applyCourseCreditMap, getExplicitCourseCredits } from '../lib/courseCredits.js'
 import { getBaseCourseKey } from '../lib/courseIdentity.js'
-import { escapeIcsText } from '../lib/calendarText.js'
+import { buildIcs, getMeetingGroups } from '../lib/scheduleCalendar.js'
+import CalendarExportDialog from '../components/CalendarExportDialog.jsx'
 import { sectionCodeKey } from '../lib/sectionCatalogueIndexes.js'
 import {
   getEffectiveScheduleSession,
   getDefaultScheduleTerm,
   getLiveCatalogueTerm,
+  getScheduleYears,
   getSessionOptions,
   normalizeSessionForSemester,
 } from '../lib/scheduleCatalogueOptions.js'
@@ -66,25 +67,6 @@ const TERM_OPTIONS = ['Q1', 'Q2', 'FULL']
 const EMPTY_LIVE_SEARCH_STATUS = { stale: false, partial: false }
 const DEFAULT_SCHEDULE_TERM = getDefaultScheduleTerm()
 const DAY_ABBR = { MON: 'M', TUE: 'Tu', WED: 'W', THU: 'Th', FRI: 'F', SAT: 'Sa', SUN: 'Su' }
-
-function getMeetingGroups(course) {
-  const groups = new Map()
-  getCourseMeetings(course).forEach((meeting) => {
-    const key = `${meeting.start}|${meeting.end}|${meeting.location || ''}`
-    const existing = groups.get(key) || {
-      days: [],
-      start: meeting.start,
-      end: meeting.end,
-      location: meeting.location || '',
-    }
-    if (!existing.days.includes(meeting.day)) existing.days.push(meeting.day)
-    groups.set(key, existing)
-  })
-  return [...groups.values()].map((group) => ({
-    ...group,
-    days: group.days.sort((left, right) => DAY_INDEX[left] - DAY_INDEX[right]),
-  }))
-}
 
 function formatMeetingSchedule(course) {
   return getMeetingGroups(course)
@@ -108,14 +90,6 @@ function fallbackSearch(q, allCourses, filters = {}) {
     (searchSource && searchSource !== 'All') ||
     minRating
   if (!query && !hasFilters) return []
-  // Map semester → (year, term) used in the courses table
-  const semesterTermMap = {
-    Spring: { year: 2026, term: 'Spring' },
-    Fall: { year: 2025, term: 'Fall' },
-    January: { year: 2025, term: 'January' },
-  }
-  const termFilter =
-    allYears || !semester || semester === 'All' ? null : semesterTermMap[semester] || null
   return (Array.isArray(allCourses) ? allCourses : [])
     .filter((c) => !c?.is_average)
     .filter((c) => {
@@ -144,7 +118,12 @@ function fallbackSearch(q, allCourses, filters = {}) {
         searchSource
       )
         return false
-      if (termFilter && (Number(c?.year) !== termFilter.year || c?.term !== termFilter.term))
+      if (
+        !allYears &&
+        semester &&
+        semester !== 'All' &&
+        (String(c?.year) !== filters.year || c?.term !== semester)
+      )
         return false
       if (
         minRating &&
@@ -251,73 +230,6 @@ function EmptyScheduleState() {
       </p>
     </div>
   )
-}
-
-const SEMESTER_STARTS = {
-  'Fall-Q1': '20250902',
-  'Fall-Q2': '20251027',
-  'Fall-FULL': '20250902',
-  'Spring-Q1': '20260127',
-  'Spring-Q2': '20260309',
-  'Spring-FULL': '20260127',
-  'January-FULL': '20260105',
-}
-
-function buildIcs(courses, term = 'FULL', semester = 'Spring') {
-  const stamp = new Date()
-    .toISOString()
-    .replace(/[-:]/g, '')
-    .replace(/\.\d{3}Z$/, 'Z')
-  const lines = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//HKS Course Explorer//Schedule Builder//EN',
-  ]
-  lines.push('BEGIN:VTIMEZONE')
-  lines.push('TZID:America/New_York')
-  lines.push('BEGIN:STANDARD')
-  lines.push('DTSTART:19671029T020000')
-  lines.push('RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=11')
-  lines.push('TZNAME:EST')
-  lines.push('TZOFFSETFROM:-0400')
-  lines.push('TZOFFSETTO:-0500')
-  lines.push('END:STANDARD')
-  lines.push('BEGIN:DAYLIGHT')
-  lines.push('DTSTART:19870405T020000')
-  lines.push('RRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3')
-  lines.push('TZNAME:EDT')
-  lines.push('TZOFFSETFROM:-0500')
-  lines.push('TZOFFSETTO:-0400')
-  lines.push('END:DAYLIGHT')
-  lines.push('END:VTIMEZONE')
-  const dayMap = { MON: 'MO', TUE: 'TU', WED: 'WE', THU: 'TH', FRI: 'FR' }
-  const dateBase = SEMESTER_STARTS[`${semester}-${term}`] || SEMESTER_STARTS['Spring-FULL']
-  const weekCount = term === 'Q1' || term === 'Q2' ? 7 : 14
-  courses
-    .filter((c) => c.isOnGrid && courseHasSchedule(c))
-    .forEach((course, index) => {
-      getMeetingGroups(course).forEach((meeting, meetingIndex) => {
-        const start = parseTimeParts(meeting.start)
-        const end = parseTimeParts(meeting.end)
-        const days = meeting.days.map((day) => dayMap[day]).filter(Boolean)
-        if (!start || !end || !days.length) return
-        lines.push('BEGIN:VEVENT')
-        lines.push(`UID:${course.courseCode}-${index}-${meetingIndex}@hks-course-explorer`)
-        lines.push(`DTSTAMP:${stamp}`)
-        lines.push(`SUMMARY:${escapeIcsText(course.courseCode)} ${escapeIcsText(course.title)}`)
-        lines.push(
-          `DTSTART;TZID=America/New_York:${dateBase}T${String(start.hours).padStart(2, '0')}${String(start.minutes).padStart(2, '0')}00`,
-        )
-        lines.push(
-          `DTEND;TZID=America/New_York:${dateBase}T${String(end.hours).padStart(2, '0')}${String(end.minutes).padStart(2, '0')}00`,
-        )
-        lines.push(`RRULE:FREQ=WEEKLY;BYDAY=${days.join(',')};COUNT=${weekCount}`)
-        if (meeting.location) lines.push(`LOCATION:${escapeIcsText(meeting.location)}`)
-        lines.push('END:VEVENT')
-      })
-    })
-  lines.push('END:VCALENDAR')
-  return new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' })
 }
 
 function Chip({ children, tone = 'default' }) {
@@ -432,7 +344,7 @@ export default function ScheduleBuilder({ courses = [], myDegreeMode = false }) 
         (option) =>
           option.term ===
           getLiveCatalogueTerm(DEFAULT_SCHEDULE_TERM.year, DEFAULT_SCHEDULE_TERM.semester),
-      ) || availableHksTerms[0]
+      ) || availableHksTerms.at(-1)
     setSemesterYear(fallback.year)
     setSemester(fallback.semester)
     setSearchSession('all')
@@ -502,6 +414,7 @@ export default function ScheduleBuilder({ courses = [], myDegreeMode = false }) 
       stem: searchStem,
       coreOnly: searchCoreOnly,
       semester,
+      year: semesterYear,
       searchSource,
       minRating: searchMinRating,
       allYears: searchMode === 'history',
@@ -1121,19 +1034,25 @@ export default function ScheduleBuilder({ courses = [], myDegreeMode = false }) 
       return next
     })
   }
+  const calendarDialogRef = useRef(null)
   const handleExport = () => {
-    const exportable = normalizedPlanCourses.filter((c) => c.isOnGrid && courseHasSchedule(c))
+    const exportable = planCoursesEnriched.filter((c) => c.isOnGrid && courseHasSchedule(c))
     if (exportable.length === 0) {
       if (exportMsgTimeoutRef.current) clearTimeout(exportMsgTimeoutRef.current)
       setExportMsg({ text: 'Place courses on the grid with time data to export', error: true })
       exportMsgTimeoutRef.current = setTimeout(() => setExportMsg(null), 3500)
       return
     }
-    const blob = buildIcs(normalizedPlanCourses, term, semester)
+    calendarDialogRef.current?.showModal()
+  }
+  const downloadCalendar = (firstDay, lastDay) => {
+    const calendar = buildIcs(planCoursesEnriched, firstDay, lastDay)
+    if (!calendar) return false
+    const blob = new Blob([calendar], { type: 'text/calendar;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = `${activePlan.toLowerCase().replace(/\s+/g, '-')}-${term.toLowerCase()}.ics`
+    anchor.download = `${activePlan.toLowerCase().replace(/\s+/g, '-')}-${firstDay}.ics`
     anchor.style.display = 'none'
     document.body.appendChild(anchor)
     anchor.click()
@@ -1141,11 +1060,12 @@ export default function ScheduleBuilder({ courses = [], myDegreeMode = false }) 
     setTimeout(() => URL.revokeObjectURL(url), 100)
     if (exportMsgTimeoutRef.current) clearTimeout(exportMsgTimeoutRef.current)
     setExportMsg({
-      text: `Downloaded ${exportable.length} event${exportable.length === 1 ? '' : 's'} ↓`,
+      text: 'Calendar downloaded',
       error: false,
     })
-    announce(`Exported ${exportable.length} calendar events`)
+    announce('Calendar downloaded')
     exportMsgTimeoutRef.current = setTimeout(() => setExportMsg(null), 3000)
+    return true
   }
 
   const handleSavePlan = () => {
@@ -1350,6 +1270,14 @@ export default function ScheduleBuilder({ courses = [], myDegreeMode = false }) 
       </div>
 
       <div className="hidden h-full flex-col md:flex">
+        <CalendarExportDialog
+          key={`${semesterYear}-${semester}-${term}`}
+          dialogRef={calendarDialogRef}
+          year={semesterYear}
+          semester={semester}
+          term={term}
+          onDownload={downloadCalendar}
+        />
         <SchedulePlanHeader
           plans={PLANS}
           activePlan={activePlan}
@@ -1516,10 +1444,11 @@ export default function ScheduleBuilder({ courses = [], myDegreeMode = false }) 
                         }}
                         aria-label="Year"
                       >
-                        <option value="2025">2025</option>
-                        <option value="2026">2026</option>
-                        <option value="2027">2027</option>
-                        <option value="2028">2028</option>
+                        {getScheduleYears(availableHksTerms, semesterYear).map((year) => (
+                          <option key={year} value={year}>
+                            {year}
+                          </option>
+                        ))}
                       </select>
                       <select
                         value={semester}

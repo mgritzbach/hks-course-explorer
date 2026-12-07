@@ -149,8 +149,7 @@ def fetch_ats_owned_hks_rows(
     )
 
 
-def _active_candidate(rows: list[dict]) -> dict:
-    preferred_terms = {"2026 Fall", "2027 Spring"}
+def _active_candidate(rows: list[dict], browser_terms: set[str]) -> dict:
     candidates = []
     for row in rows:
         if row.get("active") is not True or not all(
@@ -158,12 +157,11 @@ def _active_candidate(rows: list[dict]) -> dict:
             for field in ("id", "course_code", "term", "school", "title")
         ):
             continue
-        if row["school"] not in SCHEDULE_BUILDER_SCHOOLS or row["term"] not in preferred_terms:
+        if row["school"] not in SCHEDULE_BUILDER_SCHOOLS or row["term"] not in browser_terms:
             continue
         candidates.append(row)
     candidates.sort(
         key=lambda row: (
-            row["term"] not in preferred_terms,
             row["term"],
             row["school"],
             row["course_code"],
@@ -180,6 +178,7 @@ def verify_ats_catalogue(
     rows: list[dict],
     *,
     ats_owned_hks_rows: list[dict] | None = None,
+    hks_terms: set[str] | None = None,
     now: datetime | None = None,
     max_age_hours: float = 48,
 ) -> dict:
@@ -238,7 +237,8 @@ def verify_ats_catalogue(
     if terms != dict(sorted(expected_terms.items())):
         raise RuntimeError("Active ATS terms do not match the persisted manifest")
 
-    active_candidate = _active_candidate(rows)
+    browser_terms = set(terms) if hks_terms is None else hks_terms
+    active_candidate = _active_candidate(active_rows, browser_terms)
     browser_term_ids = sorted(
         row["id"] for row in active_rows if row.get("term") == active_candidate["term"]
     )
@@ -288,16 +288,17 @@ def main() -> None:
         sys.exit("SUPABASE_URL and SUPABASE_KEY are required")
     base_url = validate_production_url(base_url)
 
-    ats_manifest = fetch_active_ats_manifest(base_url, key)
-    ats_report = verify_ats_catalogue(
-        ats_manifest,
-        fetch_non_hks_ats_rows(base_url, key),
-        ats_owned_hks_rows=fetch_ats_owned_hks_rows(base_url, key, ats_manifest["id"]),
-    )
     hks_report = verify_hks_catalogue(
         fetch_active_hks_manifest(base_url, key, request_get=secure_request_get),
         fetch_active_hks_rows(base_url, key, request_get=secure_request_get),
         max_age_hours=48,
+    )
+    ats_manifest = fetch_active_ats_manifest(base_url, key)
+    ats_report = verify_ats_catalogue(
+        ats_manifest,
+        fetch_non_hks_ats_rows(base_url, key),
+        hks_terms=set(hks_report["terms"]),
+        ats_owned_hks_rows=fetch_ats_owned_hks_rows(base_url, key, ats_manifest["id"]),
     )
     if args.github_env:
         write_github_env(args.github_env, ats_report)

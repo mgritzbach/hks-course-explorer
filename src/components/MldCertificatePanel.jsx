@@ -36,7 +36,7 @@ function CoursePills({ label, tone, courses }) {
             }}
             title={item.areas.join(' · ')}
           >
-            {item.displayCode} · {item.credits} cr
+            {item.displayCode} · {item.credits == null ? 'credits unknown' : `${item.credits} cr`}
           </span>
         ))}
       </div>
@@ -84,7 +84,12 @@ export default function MldCertificatePanel({ scheduledCourses, completedCourses
             className="rounded-full px-3 py-1 text-xs font-semibold"
             style={{ background: 'var(--accent-soft)', color: 'var(--text)' }}
           >
-            {progress.totalCredits} / {progress.requiredCredits} cr planned
+            {progress.totalCredits} / {progress.requiredCredits} cr in plan
+            {progress.awaitingGradeCredits > 0 && (
+              <span className="block font-normal" style={{ color: 'var(--text-muted)' }}>
+                Includes {progress.awaitingGradeCredits} cr with no grade recorded
+              </span>
+            )}
           </span>
           <button
             type="button"
@@ -106,15 +111,16 @@ export default function MldCertificatePanel({ scheduledCourses, completedCourses
       {!collapsed && (
         <div id="mld-certificate-details" className="mt-5">
           <p className="text-sm leading-6" style={{ color: 'var(--text-muted)' }}>
-            Complete at least 12 credits of approved MLD electives with a grade of B+ or better in
-            each course. Required MLD courses do not count. Up to{' '}
-            {MLD_CERTIFICATE_MAX_NON_HKS_CREDITS} credits may be approved non-HKS coursework.
+            Complete at least 12 credits of approved MLD electives. Each course requires B+ or
+            better, or a Pass in a designated 2026–27 reflective-learning course such as MLD-201.
+            Eligible electives can also count toward your degree. Required MLD courses do not count.
+            Up to {MLD_CERTIFICATE_MAX_NON_HKS_CREDITS} credits may be approved non-HKS coursework.
           </p>
 
           <div
             className="mt-4 h-3 overflow-hidden rounded-full"
             role="progressbar"
-            aria-label={`MLD Certificate: ${progress.totalCredits} of ${progress.requiredCredits} eligible credits planned`}
+            aria-label={`MLD Certificate: ${progress.totalCredits} of ${progress.requiredCredits} credits projected`}
             aria-valuemin={0}
             aria-valuemax={progress.requiredCredits}
             aria-valuenow={Math.min(progress.totalCredits, progress.requiredCredits)}
@@ -143,9 +149,7 @@ export default function MldCertificatePanel({ scheduledCourses, completedCourses
                   that HKS degree may count.
                 </li>
                 <li>• Activate candidacy by November 1 of your graduation year.</li>
-                <li>
-                  • Complete 12 approved elective credits; every course requires B+ or better.
-                </li>
+                <li>• Earn the qualifying grade in each approved elective.</li>
                 <li>• Submit the final application and training statement by May 1.</li>
                 <li>
                   • Non-HKS courses require HKS credit eligibility and advance MLD approval; no more
@@ -178,13 +182,26 @@ export default function MldCertificatePanel({ scheduledCourses, completedCourses
             </div>
           </div>
 
-          {(progress.completed.length > 0 || progress.planned.length > 0) && (
+          {(progress.completed.length > 0 ||
+            progress.awaitingGrade.length > 0 ||
+            progress.planned.length > 0) && (
             <div className="mt-5 space-y-4">
               <CoursePills
-                label={`${progress.completedCredits} credits completed`}
+                label={`${progress.completedCredits} credits completed with qualifying grades`}
                 tone="var(--success)"
                 courses={progress.completed}
               />
+              <CoursePills
+                label={`${progress.awaitingGradeCredits} completed credits without a recorded grade`}
+                tone="var(--warning)"
+                courses={progress.awaitingGrade}
+              />
+              {progress.awaitingGrade.length > 0 && (
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  These credits count toward your plan. Final certificate eligibility depends on
+                  your grades. You can record them under Already Taken in the Schedule Builder.
+                </p>
+              )}
               <CoursePills
                 label={`${progress.plannedCredits} credits planned`}
                 tone="var(--blue)"
@@ -193,26 +210,26 @@ export default function MldCertificatePanel({ scheduledCourses, completedCourses
             </div>
           )}
 
-          {progress.ineligibleCompleted.length > 0 && (
+          {progress.ineligible.length > 0 && (
             <p className="mt-4 text-xs leading-5" style={{ color: 'var(--warning)' }}>
-              Not counted because the official certificate requires B+ or better in every course:{' '}
-              {progress.ineligibleCompleted
-                .map((item) => `${item.displayCode} (${item.grade || 'grade not recorded'})`)
-                .join(', ')}
-              .
+              Credits excluded from the projection based on the recorded grade:{' '}
+              {progress.ineligible.map((item) => `${item.displayCode} (${item.grade})`).join(', ')}.
+              {progress.ineligible.some(
+                (item) => item.code === 'MLD-201' && ['PASS', 'P'].includes(item.grade),
+              ) && ' A Pass in MLD-201 requires a course term in the 2026–27 pilot.'}
             </p>
           )}
 
           {progress.missingCreditCodes.length > 0 && (
             <p className="mt-4 text-xs" style={{ color: 'var(--gold)' }}>
-              Credit values are still loading for: {progress.missingCreditCodes.join(', ')}.
+              Credit values unavailable for: {progress.missingCreditCodes.join(', ')}.
             </p>
           )}
 
           <p className="mt-4 text-xs leading-5" style={{ color: 'var(--text-muted)' }}>
             This tracker automatically recognizes courses on the official HKS elective list (updated{' '}
-            {MLD_CERTIFICATE_COURSE_LIST_UPDATED}). Grade eligibility, candidacy, applications, and
-            individually approved non-HKS courses must still be verified with HKS.
+            {MLD_CERTIFICATE_COURSE_LIST_UPDATED}). Check other alternative grading scales,
+            candidacy, applications, and individually approved non-HKS courses with HKS.
           </p>
 
           <div

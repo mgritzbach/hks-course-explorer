@@ -59,6 +59,10 @@ class VerifyLiveAtsCatalogueTests(unittest.TestCase):
         self.assertEqual(report["active_candidate"]["id"], "active-a")
         self.assertEqual(report["browser_term_count"], 2)
 
+    def test_finds_browser_candidate_in_future_published_hks_terms(self):
+        rows = [row("ats-only", active=True, term="2029 Fall"), row("both", active=True, term="2030 Spring")]
+        self.assertEqual(verifier._active_candidate(rows, {"2030 Spring"})["id"], "both")
+
     def test_rejects_manifest_drift(self):
         self.manifest["identity_sha256"] = "0" * 64
         with self.assertRaisesRegex(RuntimeError, "identities do not match"):

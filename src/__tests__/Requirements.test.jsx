@@ -95,9 +95,11 @@ describe('Requirements', () => {
     await waitFor(() => {
       expect(JSON.parse(window.localStorage.getItem('hks_plan_Plan A')).courses).toEqual([])
     })
+    // The completed course appears in My Courses and PAC.
     expect(
       screen.getAllByRole('button', { name: 'Remove completed course DPI-681-M' }),
-    ).toHaveLength(3)
+    ).toHaveLength(2)
+    expect(screen.getByRole('progressbar', { name: 'Electives: 0 of 44 credits' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Remove DPI-681-M from Plan A' })).toBeNull()
   })
 
