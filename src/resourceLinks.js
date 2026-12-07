@@ -47,7 +47,7 @@ export const HKS_RESOURCES = [
         label: 'Academic Calendar',
         url: 'https://www.hks.harvard.edu/educational-programs/academic-calendars-policies/current-academic-calendar',
         auth: null,
-        desc: '2025–26 key dates & deadlines',
+        desc: 'Current academic dates and deadlines',
       },
       {
         label: 'Registrar',

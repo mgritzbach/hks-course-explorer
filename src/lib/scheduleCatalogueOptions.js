@@ -42,6 +42,13 @@ export function getDefaultScheduleTerm(now = new Date()) {
   }
 }
 
+export function getScheduleYears(availableTerms, selectedYear, now = new Date()) {
+  const year = now.getFullYear()
+  const years = new Set([year - 1, year, year + 1, year + 2, Number(selectedYear)])
+  availableTerms.forEach((term) => years.add(Number(term.year)))
+  return [...years].filter((year) => Number.isInteger(year) && year > 0).sort((a, b) => a - b)
+}
+
 export function getSessionOptions(semester) {
   return SESSION_OPTIONS[semester] || SESSION_OPTIONS.Spring
 }

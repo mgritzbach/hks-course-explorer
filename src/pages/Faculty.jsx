@@ -15,7 +15,7 @@ const FACULTY_TOUR_STEPS = [
   {
     target: 'faculty-active-since',
     title: 'Filter by Recency',
-    body: '"Active Since" hides instructors who haven\'t taught since a chosen year. Set it to 2023 or 2024 to see only currently active faculty.',
+    body: '"Active Since" hides instructors who haven\'t taught since a chosen year. Choose a recent year to find faculty with recent teaching records.',
   },
 ]
 

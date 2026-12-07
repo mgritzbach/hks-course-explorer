@@ -27,6 +27,8 @@ export const DRM_GRADE_OPTIONS = [
   'C-',
   'D+',
   'SAT',
+  'PASS',
+  'LOW PASS',
   'II',
   'DRP',
   'D',

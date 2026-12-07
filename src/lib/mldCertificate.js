@@ -1,8 +1,8 @@
-import { getCourseCode, getExplicitCourseCredits } from './courseCredits.js'
+import { getCourseCode, getExplicitCourseCredits, getOfferingParts } from './courseCredits.js'
 
 export const MLD_CERTIFICATE_REQUIRED_CREDITS = 12
 export const MLD_CERTIFICATE_MAX_NON_HKS_CREDITS = 4
-export const MLD_CERTIFICATE_COURSE_LIST_UPDATED = 'July 24, 2026'
+export const MLD_CERTIFICATE_COURSE_LIST_UPDATED = 'November 18, 2026'
 export const MLD_CERTIFICATE_PASSING_GRADES = new Set(['A+', 'A', 'A-', 'B+'])
 
 export const MLD_CERTIFICATE_SOURCES = Object.freeze([
@@ -39,19 +39,18 @@ export const MLD_CERTIFICATE_SOURCES = Object.freeze([
 const ELIGIBLE_COURSES_BY_AREA = Object.freeze({
   Leadership: [
     'MLD-201',
-    'MLD-201-A',
-    'MLD-201-B',
-    'MLD-201-C',
     'MLD-202',
     'MLD-215',
     'MLD-250',
     'MLD-326',
     'MLD-355',
     'MLD-360M',
+    'MLD-361M',
     'MLD-617M',
     'DPI-202',
     'DPI-208',
     'DPI-115',
+    'DPI-422M',
     'IGA-125',
   ],
   'Negotiation & Decision Sciences': [
@@ -126,6 +125,7 @@ function normalizeCourseCode(value) {
     .toUpperCase()
     .replace(/[–—]/g, '-')
     .replace(/\s+/g, '')
+    .replace(/^MLD-201-?[ABC](?=-|$)/, 'MLD-201')
     .replace(/(\d)M$/, '$1-M')
 }
 
@@ -160,11 +160,20 @@ export function getMldCertificateEligibility(course, programId) {
   }
 }
 
-export function isPassingMldCertificateGrade(grade) {
-  return MLD_CERTIFICATE_PASSING_GRADES.has(
-    String(grade || '')
-      .trim()
-      .toUpperCase(),
+// HKS lists Exercising Leadership as Pass/Low Pass/Fail for AY 2026–27.
+// https://www.hks.harvard.edu/courses/exercising-leadership-politics-change
+export function isPassingMldCertificateGrade(grade, course) {
+  const normalized = String(grade || '')
+    .trim()
+    .toUpperCase()
+  if (MLD_CERTIFICATE_PASSING_GRADES.has(normalized)) return true
+  if (!['P', 'PASS'].includes(normalized) || getEligibleCourseMatch(course) !== 'MLD-201') {
+    return false
+  }
+  const { year, season } = getOfferingParts(course)
+  return (
+    (year === 2026 && season === 'FALL') ||
+    (year === 2027 && ['JANUARY', 'SPRING'].includes(season))
   )
 }
 
@@ -173,59 +182,60 @@ export function computeMldCertificateProgress(
   completedCourses = [],
   programId = '',
 ) {
-  const completedCodes = new Set()
+  const records = new Map()
+  // Prefer a completed record to its scheduled copy. Older snapshots can
+  // contain both a section and a base code, with the grade on only one.
+  for (const [source, courses] of [
+    ['planned', scheduledCourses],
+    ['completed', completedCourses],
+  ]) {
+    for (const course of Array.isArray(courses) ? courses : []) {
+      const eligibility = getMldCertificateEligibility(course, programId)
+      if (!eligibility) continue
+      const grade = String(course?.grade || '')
+        .trim()
+        .toUpperCase()
+      const previous = records.get(eligibility.code)
+      if (previous?.source === source && (previous.grade || !grade)) continue
+      records.set(eligibility.code, { course, ...eligibility, grade, source })
+    }
+  }
+
   const completed = []
+  const awaitingGrade = []
   const planned = []
-  const missingCreditCodes = new Set()
-
-  const ineligibleCompleted = []
-  for (const course of Array.isArray(completedCourses) ? completedCourses : []) {
-    const eligibility = getMldCertificateEligibility(course, programId)
-    if (!eligibility || completedCodes.has(eligibility.code)) continue
-    completedCodes.add(eligibility.code)
-    if (eligibility.credits == null) missingCreditCodes.add(eligibility.code)
-    if (!isPassingMldCertificateGrade(course?.grade)) {
-      ineligibleCompleted.push({
-        course,
-        ...eligibility,
-        grade: String(course?.grade || '')
-          .trim()
-          .toUpperCase(),
-      })
-      continue
+  const ineligible = []
+  const missingCreditCodes = []
+  for (const record of records.values()) {
+    if (record.credits == null) missingCreditCodes.push(record.displayCode)
+    if (record.grade && !isPassingMldCertificateGrade(record.grade, record.course)) {
+      ineligible.push(record)
+    } else if (record.source === 'planned') {
+      planned.push(record)
+    } else if (!record.grade) {
+      awaitingGrade.push(record)
+    } else {
+      completed.push(record)
     }
-    completed.push({ course, ...eligibility, credits: eligibility.credits || 0 })
   }
 
-  const plannedCodes = new Set()
-  for (const course of Array.isArray(scheduledCourses) ? scheduledCourses : []) {
-    const eligibility = getMldCertificateEligibility(course, programId)
-    if (
-      !eligibility ||
-      completedCodes.has(eligibility.code) ||
-      plannedCodes.has(eligibility.code)
-    ) {
-      continue
-    }
-    plannedCodes.add(eligibility.code)
-    if (eligibility.credits == null) missingCreditCodes.add(eligibility.code)
-    planned.push({ course, ...eligibility, credits: eligibility.credits || 0 })
-  }
-
-  const completedCredits = completed.reduce((sum, item) => sum + item.credits, 0)
-  const plannedCredits = planned.reduce((sum, item) => sum + item.credits, 0)
-  const totalCredits = completedCredits + plannedCredits
+  const completedCredits = completed.reduce((sum, item) => sum + (item.credits ?? 0), 0)
+  const plannedCredits = planned.reduce((sum, item) => sum + (item.credits ?? 0), 0)
+  const awaitingGradeCredits = awaitingGrade.reduce((sum, item) => sum + (item.credits ?? 0), 0)
+  const totalCredits = completedCredits + awaitingGradeCredits + plannedCredits
 
   return {
     requiredCredits: MLD_CERTIFICATE_REQUIRED_CREDITS,
     completedCredits,
+    awaitingGradeCredits,
     plannedCredits,
     totalCredits,
     remainingCredits: Math.max(0, MLD_CERTIFICATE_REQUIRED_CREDITS - totalCredits),
     percent: Math.min(100, Math.round((totalCredits / MLD_CERTIFICATE_REQUIRED_CREDITS) * 100)),
     completed,
+    awaitingGrade,
     planned,
-    ineligibleCompleted,
-    missingCreditCodes: [...missingCreditCodes],
+    ineligible,
+    missingCreditCodes,
   }
 }

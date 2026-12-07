@@ -1,11 +1,115 @@
 import { test, expect } from '@playwright/test'
+import { ALL_TUTORIAL_STORAGE_KEYS } from '../../src/lib/tutorialPreferences.js'
 import { installMockBackend } from './support/mockBackend.js'
 
 test.describe('Schedule Builder critical flows', () => {
   test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(new Date(2026, 9, 1, 12))
     await installMockBackend(page)
     await page.addInitScript(() => localStorage.setItem('hks-splash-shown', '1'))
     await page.setViewportSize({ width: 1440, height: 1000 })
+  })
+
+  test('loads an older plan and recomputes MPA electives and certificate grades', async ({
+    page,
+  }) => {
+    await page.addInitScript(
+      (keys) => keys.forEach((key) => localStorage.setItem(key, '1')),
+      ALL_TUTORIAL_STORAGE_KEYS,
+    )
+    const completedCourses = [
+      { courseCode: 'MLD-381', grade: 'A' },
+      { courseCode: 'MLD-215' },
+      { courseCode: 'DPI-202' },
+      { courseCode: 'MLD-201-B', courseCodeBase: 'MLD-201', year: 2026, term: 'Fall' },
+    ].map((course) => ({ ...course, credits: 4 }))
+    await page.goto('/schedule-builder')
+    await page.getByLabel('Load plan from JSON').setInputFiles({
+      name: 'summer-plan.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          version: 1,
+          activePlan: 'Plan A',
+          plans: { 'Plan A': [] },
+          completedCourses,
+        }),
+      ),
+    })
+    await expect(page.getByLabel('Grade for MLD-381')).toHaveValue('A')
+
+    await page.goto('/requirements?p=MPA_2YR')
+    const panel = page.getByRole('region', { name: 'MLD Certificate' })
+    await expect(panel).toContainText('16 / 12 cr in plan')
+    await panel.getByRole('button', { name: 'Minimize' }).click()
+    await expect(panel).toContainText('Includes 12 cr with no grade recorded')
+    await panel.getByRole('button', { name: 'Expand' }).click()
+    await expect(panel).toContainText('12 completed credits without a recorded grade')
+    await expect(
+      page.getByRole('progressbar', { name: 'Electives: 8 of 44 credits' }),
+    ).toBeVisible()
+
+    await page.goto('/schedule-builder')
+    await page.getByLabel('Grade for DPI-202').selectOption('B+')
+    await page.getByLabel('Grade for MLD-201-B').selectOption('PASS')
+    await expect(page.getByLabel('Grade for MLD-201-B')).toHaveValue('PASS')
+    await page.goto('/requirements?p=MPA_2YR')
+    await expect(panel).toContainText('16 / 12 cr in plan')
+    await expect(panel).toContainText('4 completed credits without a recorded grade')
+    await expect(
+      page.getByRole('progressbar', { name: 'Electives: 8 of 44 credits' }),
+    ).toBeVisible()
+
+    await page.goto('/schedule-builder')
+    await page.getByLabel('Grade for DPI-202').selectOption('B')
+    await page.goto('/requirements?p=MPA_2YR')
+    await expect(panel).toContainText('12 / 12 cr in plan')
+    await expect(panel).toContainText('DPI-202 (B)')
+
+    await page.goto('/schedule-builder')
+    await page.getByLabel('Grade for DPI-202').selectOption('')
+    await page.goto('/requirements?p=MPA_2YR')
+    await expect(panel).toContainText('16 / 12 cr in plan')
+    await expect(panel).toContainText('Includes 8 cr with no grade recorded')
+  })
+
+  test('exports a future-year plan on the selected teaching dates', async ({ page }) => {
+    await page.clock.setFixedTime(new Date(2031, 0, 15, 12))
+    await page.addInitScript((keys) => {
+      keys.forEach((key) => localStorage.setItem(key, '1'))
+      localStorage.setItem(
+        'hks_plan_Plan A',
+        JSON.stringify({
+          courses: [
+            {
+              courseCode: 'MLD-201',
+              title: 'Leadership',
+              isOnGrid: true,
+              meetings: [
+                { day: 'MON', start: '10:00', end: '11:00' },
+                { day: 'SAT', start: '10:00', end: '11:00' },
+              ],
+            },
+          ],
+        }),
+      )
+    }, ALL_TUTORIAL_STORAGE_KEYS)
+    await page.goto('/schedule-builder')
+    await page.getByLabel('School filter').selectOption('Non-HKS')
+    await page.getByLabel('Year', { exact: true }).selectOption('2031')
+    await page.getByLabel('Semester', { exact: true }).selectOption('Spring')
+    await page.getByRole('button', { name: /Export iCal/ }).click()
+    await page.getByLabel('First teaching day').fill('2031-02-01')
+    await page.getByLabel('Last teaching day').fill('2031-02-14')
+    const downloading = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Download iCal' }).click()
+    const download = await downloading
+    expect(download.suggestedFilename()).toContain('2031-02-01')
+    const chunks = []
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk)
+    const calendar = Buffer.concat(chunks).toString('utf8')
+    expect(calendar).toContain('DTSTART;TZID=America/New_York:20310201T100000')
+    expect(calendar).toContain('RRULE:FREQ=WEEKLY;BYDAY=MO,SA;COUNT=4')
   })
 
   test('offers only synced catalogue terms and discloses complete HKS coverage', async ({

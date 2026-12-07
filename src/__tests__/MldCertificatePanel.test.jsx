@@ -16,7 +16,8 @@ describe('MldCertificatePanel', () => {
       />,
     )
 
-    expect(screen.getByText('8 / 12 cr planned')).toBeTruthy()
+    expect(screen.getByText('8 / 12 cr in plan')).toBeTruthy()
+    expect(screen.queryByText(/with no grade recorded/)).toBeNull()
     expect(screen.getByRole('link', { name: 'HKS Hub ↗' }).getAttribute('href')).toBe(
       'https://hub.hks.harvard.edu/article/Certificate-in-Management-Leadership-and-Decision-Sciences',
     )

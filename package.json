@@ -76,7 +76,7 @@
     "vitest": "^4.1.5"
   },
   "overrides": {
-    "dompurify": "3.4.18",
+    "dompurify": "3.5.1",
     "nanoid": "3.3.18"
   },
   "lint-staged": {

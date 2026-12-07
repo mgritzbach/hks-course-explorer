@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { getBaseCourseCode } from '../lib/courseIdentity.js'
 import { DRM_GRADE_OPTIONS } from '../lib/drmPathway.js'
 
 /**
@@ -220,7 +221,7 @@ export default function CompletedCoursesPanel({
                   aria-label={`Grade for ${course.courseCode}`}
                   value={String(course.grade || '').toUpperCase()}
                   onChange={(event) =>
-                    onUpdateCompleted?.(course.courseCode, { grade: event.target.value })
+                    onUpdateCompleted?.(getBaseCourseCode(course), { grade: event.target.value })
                   }
                   className="rounded-lg border px-1.5 py-1 text-[10px]"
                   style={{

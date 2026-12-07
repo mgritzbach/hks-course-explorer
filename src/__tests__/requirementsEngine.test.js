@@ -52,6 +52,54 @@ describe('degree requirement course identity', () => {
     expect(pac.selectedCourses.map((course) => course._courseCode)).toEqual(['DPI-610', 'DPI-999'])
   })
 
+  it('applies MPA distribution and PAC credits before filling the 44 remaining electives', () => {
+    const required = ['API-318', 'MLD-201', 'DPI-202', 'DPI-900', 'DPI-901']
+    const courses = [...required, ...Array.from({ length: 11 }, (_, i) => `GEN-${i}`)].map(
+      (courseCode) => ({ courseCode, credits: 4 }),
+    )
+    for (const [courseCount, electiveCredits] of [
+      [11, 24],
+      [16, 44],
+    ]) {
+      const { categories } = computeProgress('MPA_2YR', courses.slice(0, courseCount), [], {
+        preferredPacArea: 'DPI',
+      })
+      const electives = categories.find((category) => category.id === 'electives')
+      expect(electives.appliedCredits).toBe(electiveCredits)
+      expect(
+        electives.selectedCourses.every((course) => !required.includes(course._courseCode)),
+      ).toBe(true)
+      expect(categories.reduce((sum, category) => sum + category.appliedCredits, 0)).toBe(
+        courseCount * 4,
+      )
+    }
+  })
+
+  it('can use an MPP core course as a free MPA elective once specific requirements are full', () => {
+    const { categories } = computeProgress(
+      'MPA_2YR',
+      [
+        { courseCode: 'IGA-298', credits: 4 },
+        { courseCode: 'DPI-911', credits: 4 },
+        { courseCode: 'DPI-912', credits: 4 },
+        { courseCode: 'DPI-202', credits: 4, enrichment: { is_core: true } },
+      ],
+      [],
+      { preferredPacArea: 'DPI' },
+    )
+    expect(
+      categories
+        .find((category) => category.id === 'electives')
+        .selectedCourses.map((c) => c._courseCode),
+    ).toEqual(['DPI-202'])
+  })
+
+  it('leaves only the unused portion of an oversized distribution course for electives', () => {
+    const { categories } = computeProgress('MPA_2YR', [{ courseCode: 'MLD-215', credits: 6 }])
+    expect(categories.find((category) => category.id === 'dist_mld').appliedCredits).toBe(4)
+    expect(categories.find((category) => category.id === 'electives').appliedCredits).toBe(2)
+  })
+
   it('excludes DRP courses while SAT and II still fulfill degree credits', () => {
     const completed = [
       { courseCode: 'DPI-555', credits: 4, grade: 'DRP' },

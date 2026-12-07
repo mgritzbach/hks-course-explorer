@@ -39,18 +39,6 @@ SEARCH_HEADERS = {
     "Referer": "https://beta.my.harvard.edu/",
 }
 
-# Only include current academic year terms
-KEEP_TERMS = {"2025-Fall", "2026-Spring", "2025-January", "2026-January", "2026-Fall"}
-
-# Map from URL term to our DB term format
-TERM_MAP = {
-    "2025-Fall": "2025Fall",
-    "2026-Spring": "2026Spring",
-    "2025-January": "2025January",
-    "2026-January": "2026January",
-    "2026-Fall": "2026Fall",
-}
-
 DAY_MAP = {
     "sunday": "SUN", "monday": "MON", "tuesday": "TUE",
     "wednesday": "WED", "thursday": "THU", "friday": "FRI", "saturday": "SAT",
@@ -169,6 +157,7 @@ def fetch_all_course_urls():
     Paginate through the HKS search to get all course URLs.
     Returns dict: {(course_code_base, term_url): first_section_url}
     """
+    current_year = datetime.now(timezone.utc).year
     seen = {}  # (code_base, term_url) → href
     page = 1
 
@@ -206,8 +195,9 @@ def fetch_all_course_urls():
                 continue
             code_base, term_url, section = parsed
 
-            # Skip terms we don't care about
-            if term_url not in KEEP_TERMS:
+            # Keep the planning window relative to this run.
+            year, semester = term_url.split("-", 1)
+            if not (current_year - 1 <= int(year) <= current_year + 1 and semester in {"January", "Spring", "Summer", "Fall"}):
                 continue
 
             key = (code_base, term_url)
@@ -231,7 +221,7 @@ def build_rows(course_urls):
     total = len(course_urls)
 
     for i, ((code_base, term_url), href) in enumerate(course_urls.items(), 1):
-        term_db = TERM_MAP.get(term_url, term_url.replace("-", ""))
+        term_db = term_url.replace("-", "")
         row_id = f"{code_base}__{term_db}"
 
         print(f"  [{i}/{total}] {code_base} {term_url} ...", end="", flush=True)
