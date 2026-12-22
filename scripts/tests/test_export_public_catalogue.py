@@ -4,6 +4,8 @@ import json
 import sys
 import tempfile
 import unittest
+
+import requests
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -179,6 +181,129 @@ class PublicSnapshotTests(unittest.TestCase):
         self.assertEqual(pause.call_count, 2)
         with self.assertRaisesRegex(ValueError, "between"):
             read_manifest("https://data.pages.dev", {}, get, 1000, pause)
+
+
+class PublicationReadinessTests(unittest.TestCase):
+    def setUp(self):
+        self.source = tempfile.TemporaryDirectory()
+        self.output = tempfile.TemporaryDirectory()
+        self.addCleanup(self.source.cleanup)
+        self.addCleanup(self.output.cleanup)
+        self.datasets = {
+            "history": [{"id": f"h{i}"} for i in range(5000)],
+            "credits": [{"id": "c"}],
+            "terms": [{"id": f"t{i}"} for i in range(285)],
+        }
+        self.manifest = exporter.write_snapshot(self.source.name, self.datasets)
+        self.base = "https://data.pages.dev"
+        self.pause = Mock()
+
+    def reply(self, body, status=200, headers=None):
+        result = requests.Response()
+        result.status_code = status
+        result.url = self.base
+        result._content = body
+        result.headers.update(headers or {})
+        return result
+
+    def asset(self, name):
+        path = self.manifest["datasets"][name]["path"]
+        return self.reply((Path(self.source.name) / path).read_bytes())
+
+    def manifest_reply(self):
+        return self.reply(exporter.encode(self.manifest))
+
+    def verify(self, get, attempts=7):
+        copy_snapshot(self.base, self.output.name, get, self.manifest,
+                      attempts, pause=self.pause)
+
+    def assert_no_verified_manifest(self):
+        self.assertFalse((Path(self.output.name) / "manifest.json").exists())
+
+    def test_exact_manifest_then_transient_asset_404_recovers(self):
+        # Reproduce the observed failure: two stale manifests, then exact
+        # manifest, then one missing content-addressed asset.
+        old = self.reply(exporter.encode({"version": "old"}))
+        get = Mock(side_effect=[old, old, self.manifest_reply(),
+                                self.reply(b"Not found", 404),
+                                self.asset("history"), self.asset("credits"),
+                                self.asset("terms")])
+        self.verify(get)
+        self.assertEqual(get.call_count, 7)
+        self.assertEqual(self.pause.call_count, 3)
+        self.assertEqual(get.call_args_list[3], get.call_args_list[4])
+        self.assertTrue(all(call.kwargs["headers"] == {"Cache-Control": "no-cache"}
+                            for call in get.call_args_list))
+        self.assertEqual(json.loads((Path(self.output.name) / "manifest.json").read_text()),
+                         self.manifest)
+        for entry in self.manifest["datasets"].values():
+            self.assertEqual((Path(self.output.name) / entry["path"]).read_bytes(),
+                             (Path(self.source.name) / entry["path"]).read_bytes())
+
+    def test_retry_budget_is_shared_across_manifest_and_assets(self):
+        old = self.reply(exporter.encode({"version": "old"}))
+        missing = self.reply(b"Not found", 404)
+        get = Mock(side_effect=[old, self.manifest_reply(), missing,
+                                self.asset("history"), missing])
+        with self.assertRaises(requests.HTTPError):
+            self.verify(get, attempts=3)
+        self.assertEqual(get.call_count, 5)
+        self.assertEqual(self.pause.call_count, 2)
+        self.assert_no_verified_manifest()
+
+    def test_persistent_asset_error_exhausts_budget_without_verification(self):
+        missing = self.reply(b"Not found", 404)
+        get = Mock(side_effect=[self.manifest_reply(), missing, missing, missing])
+        with self.assertRaises(requests.HTTPError):
+            self.verify(get, attempts=3)
+        self.assertEqual(get.call_count, 4)
+        self.assertEqual(self.pause.call_count, 2)
+        self.assert_no_verified_manifest()
+
+    def test_transient_manifest_and_connection_failure_can_recover(self):
+        get = Mock(side_effect=[self.reply(b"Unavailable", 503),
+                                self.manifest_reply(), requests.Timeout("temporary"),
+                                self.asset("history"), self.asset("credits"),
+                                self.asset("terms")])
+        self.verify(get, attempts=3)
+        self.assertEqual(self.pause.call_count, 2)
+        self.assertTrue((Path(self.output.name) / "manifest.json").exists())
+
+    def test_permanent_http_and_tls_fail_without_retry(self):
+        failures = [self.reply(b"Forbidden", 403), requests.exceptions.SSLError("invalid TLS")]
+        for failure in failures:
+            with self.subTest(failure=failure):
+                get = Mock(side_effect=[self.manifest_reply(), failure])
+                with self.assertRaises(requests.RequestException):
+                    self.verify(get)
+                self.assertEqual(get.call_count, 2)
+                self.assert_no_verified_manifest()
+        self.pause.assert_not_called()
+
+    def test_success_with_bad_checksum_fails_immediately(self):
+        get = Mock(side_effect=[self.manifest_reply(), self.reply(b"[]")])
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.verify(get)
+        self.assertEqual(get.call_count, 2)
+        self.pause.assert_not_called()
+        self.assert_no_verified_manifest()
+
+    def test_matching_checksum_does_not_override_duplicate_row_rejection(self):
+        self.datasets["history"][1]["id"] = self.datasets["history"][0]["id"]
+        self.manifest = exporter.write_snapshot(self.source.name, self.datasets)
+        get = Mock(side_effect=[self.manifest_reply(), self.asset("history")])
+        with self.assertRaisesRegex(ValueError, "incomplete or duplicate"):
+            self.verify(get)
+        self.assertEqual(get.call_count, 2)
+        self.pause.assert_not_called()
+        self.assert_no_verified_manifest()
+
+    def test_rate_limit_wait_is_bounded(self):
+        get = Mock(side_effect=[self.reply(b"Slow down", 429, {"Retry-After": "120"}),
+                                self.manifest_reply(), self.asset("history"),
+                                self.asset("credits"), self.asset("terms")])
+        self.verify(get, attempts=2)
+        self.pause.assert_called_once_with(30)
 
 
 if __name__ == "__main__":
